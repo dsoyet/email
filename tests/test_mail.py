@@ -13,7 +13,7 @@ import pytest
 from mail_mcp.auth import MailToken
 from mail_mcp.config import Account, Config
 from mail_mcp.mime import Envelope, MailError, parse_message, safe_filename
-from mail_mcp.server import create_server
+from mail_mcp.server import create_http_app
 from mail_mcp.service import MailService
 from mail_mcp.store import Store, mail_key, parse_key
 from mail_mcp.protocols import folders
@@ -191,8 +191,10 @@ def test_oauth_scopes_and_account_authorization():
         with TemporaryDirectory() as tmp:
             cfg = make_config(Path(tmp))
             svc = MailService(cfg,Sim())
-            svc.start = lambda: None
-            app = create_server(cfg,svc,Tokens()).streamable_http_app()
+            calls = []
+            svc.start = lambda: calls.append("startup")
+            svc.close = lambda: calls.append("shutdown")
+            app = create_http_app(cfg,svc,Tokens())
             async with app.router.lifespan_context(app), httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),base_url="https://mcp.example"
             ) as client:
@@ -210,4 +212,5 @@ def test_oauth_scopes_and_account_authorization():
                 assert "mcp/www_authenticate" in result["_meta"]
                 result = (await call("get_account_status",{"account":"second"})).json()["result"]["structuredContent"]
                 assert result["error"] == "permission_denied"
+            assert calls == ["startup", "shutdown"]
     asyncio.run(check())

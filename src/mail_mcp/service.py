@@ -126,17 +126,20 @@ class MailService:
                     if uid in batch:
                         flags[uid] = decode_flags(info[b"FLAGS"])
                 new = [uid for uid in batch if uid in flags and uid not in known]
+                bodies, expected_size = [], 0
                 for uid in new:
                     info = metadata[uid]
-                    if info[b"RFC822.SIZE"] > self.config.max_message_bytes:
+                    size = info[b"RFC822.SIZE"]
+                    if size > self.config.max_message_bytes:
                         partial = True
                         continue
-                    raw = self.peek(client, uid)
-                    mail, _ = parse_message(raw, self.config.max_message_bytes)
-                    date = info[b"INTERNALDATE"]
-                    if date.tzinfo is None:
-                        date = date.astimezone()
-                    additions.append((uid, date.astimezone(timezone.utc).isoformat(), mail))
+                    if bodies and (expected_size + size > 4*1024*1024 or len(bodies) == 10):
+                        additions.extend(self.index_batch(client, metadata, bodies))
+                        bodies, expected_size = [], 0
+                    bodies.append(uid)
+                    expected_size += size
+                if bodies:
+                    additions.extend(self.index_batch(client, metadata, bodies))
         except MailError:
             if not flags:
                 raise
@@ -144,8 +147,21 @@ class MailService:
             raise MailError("sync_failed") from None
         self.store.retain(account.id, folder, validity, uidnext, flags, additions, partial=partial)
 
+    def index_batch(self, client, metadata, uids):
+        rows = client.fetch(uids, [f"BODY.PEEK[]<0.{self.config.max_message_bytes + 1}>"])
+        for uid in uids:
+            raw = self.body_bytes(rows.get(uid, {}))
+            mail, _ = parse_message(raw, self.config.max_message_bytes)
+            date = metadata[uid][b"INTERNALDATE"]
+            if date.tzinfo is None:
+                date = date.astimezone()
+            yield uid, date.astimezone(timezone.utc).isoformat(), mail
+
     def peek(self, client, uid):
         row = client.fetch([uid], [f"BODY.PEEK[]<0.{self.config.max_message_bytes + 1}>"]).get(uid, {})
+        return self.body_bytes(row)
+
+    def body_bytes(self, row):
         raw = next((val for key, val in row.items() if key.startswith(b"BODY[]") and isinstance(val, bytes)), None)
         if raw is None:
             raise MailError("message_not_found")

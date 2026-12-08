@@ -15,6 +15,7 @@ from typing import Annotated
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
+import uvicorn
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
@@ -100,15 +101,7 @@ def create_server(cfg, service=None, verifier=None):
     origin = urlsplit(cfg.oauth.resource)
     metadata = f"{origin.scheme}://{origin.netloc}/.well-known/oauth-protected-resource{origin.path}"
 
-    @asynccontextmanager
-    async def lifespan(app):
-        service.start()
-        try:
-            yield
-        finally:
-            await asyncio.to_thread(service.close)
-
-    app = FastMCP("Mail MCP", host="127.0.0.1", port=cfg.port, lifespan=lifespan,
+    app = FastMCP("Mail MCP", host="127.0.0.1", port=cfg.port,
                   json_response=True, stateless_http=True, token_verifier=verifier,
                   auth=auth_settings(cfg.oauth), transport_security=TransportSecuritySettings(
                       enable_dns_rebinding_protection=True,
@@ -435,14 +428,32 @@ def bounded_mail(mail):
                    "content_trust":"untrusted_email_content"}
 
 
+def create_http_app(cfg, service=None, verifier=None):
+    service = service or MailService(cfg)
+    app = create_server(cfg, service, verifier).streamable_http_app()
+    session_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(server):
+        async with session_lifespan(server):
+            service.start()
+            try:
+                yield
+            finally:
+                await asyncio.to_thread(service.close)
+
+    app.router.lifespan_context = lifespan
+    return app
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO,format="%(levelname)s %(name)s %(message)s")
+    config = load(args.config)
     # Request paths can contain ephemeral attachment tickets.
-    logging.getLogger("uvicorn.access").disabled = True
-    create_server(load(args.config)).run(transport="streamable-http")
+    uvicorn.run(create_http_app(config), host="127.0.0.1", port=config.port, access_log=False, log_config=None)
 
 
 if __name__ == "__main__":
