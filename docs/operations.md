@@ -52,9 +52,9 @@ recipient delivery. Unknown operations are never resent automatically.
 Use the provider-managed Sent policy for providers that save a copy. The
 alternative append policy first searches Sent for the generated Message-ID.
 An archive failure does not resubmit the email. Draft update appends the
-new draft before trying to move the old draft to Trash. Providers must
-support UID MOVE for safe moves, and UIDPLUS for explicit per-message purge.
-The service does not issue mailbox-wide EXPUNGE.
+new draft before trying to move the old draft to Trash. Moves use UID MOVE
+or copy followed by a targeted UIDPLUS expunge. A partial move reports that
+copying succeeded and removal is unconfirmed. Purge requires UIDPLUS.
 
 ## Logs
 

@@ -224,6 +224,19 @@ class MailService:
         client.add_flags([uid], ["\\Deleted"], silent=True)
         client.expunge([uid])
 
+    @classmethod
+    def move(cls, client, uid, target):
+        if client.has_capability("MOVE"):
+            client.move([uid], target)
+            return
+        if not client.has_capability("UIDPLUS"):
+            raise MailError("uid_move_unsupported")
+        client.copy([uid], target)
+        try:
+            cls.purge(client, uid)
+        except Exception:
+            raise MailError("move_copy_succeeded_removal_unconfirmed") from None
+
     def mutate(self, account, identity, action, destination=None, value=True):
         with self.connection(account) as client:
             folder, uid = self.select_key(client, account, identity, readonly=False)
@@ -243,14 +256,13 @@ class MailService:
                 if action == "copy":
                     client.copy([uid], target)
                 else:
-                    if not client.has_capability("MOVE"):
-                        raise MailError("uid_move_unsupported")
-                    client.move([uid], target)
+                    self.move(client, uid, target)
                     self.store.remove(identity)
         return {"message": identity, "result": "applied"}
 
     def add_or_replace_draft(self, account, env, source, attachments):
-        raw = compose(account, env, attachments=attachments, draft=True)[0].as_bytes(policy=policy.SMTP)
+        draft = compose(account, env, attachments=attachments, draft=True)[0]
+        raw = draft.as_bytes(policy=policy.SMTP)
         if len(raw) > self.config.max_message_bytes:
             raise MailError("message_too_large")
         with self.connection(account) as client:
@@ -259,14 +271,15 @@ class MailService:
                 folder, uid = self.select_key(client, account, source, readonly=False)
                 if folder != dest:
                     raise MailError("not_a_draft")
-                if not client.has_capability("MOVE"):
+                if not client.has_capability("MOVE") and not client.has_capability("UIDPLUS"):
                     raise MailError("uid_move_unsupported")
                 trash = resolve_folder(client, account, "trash")
-            ref = self.append_with_key(client, account, dest, raw, ("\\Draft",))
+            ref = self.append_with_key(client, account, dest, raw, str(draft["Message-ID"]), ("\\Draft",))
             replaced = True
             if source:
                 try:
-                    client.move([uid], trash)
+                    client.select_folder(dest, readonly=False)
+                    self.move(client, uid, trash)
                     self.store.remove(source)
                 except Exception:
                     replaced = False
@@ -274,14 +287,19 @@ class MailService:
                     "data_state": "live"}
 
     @staticmethod
-    def append_with_key(client, account, folder, raw, flags=()):
+    def append_with_key(client, account, folder, raw, message_id, flags=()):
         reply = client.append(folder, raw, flags)
         import re
 
         match = re.search(rb"APPENDUID\s+(\d+)\s+(\d+)", reply or b"")
         if not match:
-            return None
-        validity, uid = (int(value) for value in match.groups())
+            info = client.select_folder(folder, readonly=True)
+            matches = client.search(["HEADER", "Message-ID", message_id])
+            if len(matches) != 1:
+                return None
+            validity, uid = int(info[b"UIDVALIDITY"]), matches[0]
+        else:
+            validity, uid = (int(value) for value in match.groups())
         return mail_key(account.id, folder, validity, uid)
 
     def check_draft(self, account, key):
@@ -374,7 +392,7 @@ class MailService:
     def reply_env(account, env, parent, all_recipients=False):
         header = parent["headers"]
         source = header.get("reply-to") or header.get("from", [])
-        to = [address for _, address in address_list(source) if address.casefold() != account.address.casefold()]
+        to = [address for _, address in address_list(source)]
         cc = []
         if all_recipients:
             used = {account.address.casefold(), *(item.casefold() for item in to)}
