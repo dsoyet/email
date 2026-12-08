@@ -1,0 +1,28 @@
+state_dir = "/var/lib/mail-mcp"
+port = 18867
+# Store the accounts array and credentials in separate protected files in production.
+# accounts_file = "/run/credentials/mail-mcp.service/accounts.json"
+
+[oauth]
+issuer = "https://auth.example.org/auth"
+resource = "https://mcp.example.org/mcp/mail"
+audience = "https://mcp.example.org/mcp/mail"
+client_id = "mail-chatgpt"
+jwks_url = "https://auth.example.org/auth/jwks.json"
+
+[[accounts]]
+id = "qq-test"
+address = "mailbox@example.org"
+display_name = "Fixture Account"
+username = "mailbox@example.org"
+credential_file = "/run/credentials/mail-mcp.service/account-password"
+provider = "qq"
+subjects = ["example-user"]
+permissions = ["mail:read"]
+smtp_tls = "implicit"
+sent_policy = "provider"
+history_days = 30
+sync_interval = 180
+max_sync_messages = 2500
+prefer_idle = false
+sync_folders = ["inbox", "sent", "drafts"]

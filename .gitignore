@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+state/
+*.sqlite*
+.env*
+*.pem
+accounts.local.toml
+secrets/
+dist/
